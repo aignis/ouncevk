@@ -4,6 +4,7 @@
  */
 #include "nvkmd_nvgpu_native_device_owner.h"
 #include "nvkmd_nvgpu_native_budget.h"
+#include "nvkmd_nvgpu_native_va_reserve.h"
 
 #include "nvkmd_nvgpu_native_batch.h"
 #include "nvkmd_nvgpu_native_ctx.h"
@@ -16,6 +17,7 @@
 #include "util/macros.h"
 #include "util/u_math.h"
 
+#include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
 #include <switch.h>
@@ -131,6 +133,21 @@ nvkmd_nvgpu_native_device_prepare(
                       owner->lease.length - NVKMD_NVGPU_NATIVE_PRIMARY_B);
    owner->va_heap.alloc_high = false;
    owner->va_heap_ready = true;
+   /* Keep the fixed service-owned VA out of every common-heap consumer.
+    * The reservation is never freed individually: heap teardown owns it. */
+   uint64_t reserved_start, reserved_end;
+   const bool reserved = nvkmd_nvgpu_native_va_reserve_fixed(
+      &owner->va_heap,
+      owner->lease.start + NVKMD_NVGPU_NATIVE_PRIMARY_B,
+      owner->lease.length - NVKMD_NVGPU_NATIVE_PRIMARY_B,
+      &reserved_start, &reserved_end);
+   mesa_logi("native fixed_va_reserve requested [0xfe000000,0x100000000) "
+             "intersection [0x%" PRIx64 ",0x%" PRIx64 ") result %s",
+             reserved_start, reserved_end, reserved ? "ok" : "failed");
+   if (!reserved) {
+      mesa_loge("native fixed_va_reserve failed; refusing common heap consumers");
+      return false;
+   }
    owner->kind_alias_ready = true;
    nvkmd_nvgpu_native_heap_query(&owner->heap_size_B, NULL);
    owner->map_lease = owner->lease;
