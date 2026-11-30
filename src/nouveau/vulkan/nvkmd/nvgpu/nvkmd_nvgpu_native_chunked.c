@@ -3,6 +3,7 @@
  * nvkmd_nvgpu_native_chunked.h.
  */
 #include "nvkmd_nvgpu_native_chunked.h"
+#include <ouncevk/recovery.h>
 #include "nvkmd_nvgpu_native_map.h"
 
 #include "util/log.h"
@@ -103,6 +104,8 @@ native_chunk_take(struct nvkmd_nvgpu_native_device_owner *owner)
       free(chunk);
       return NULL;
    }
+   owner->stats.chunks_heap_allocated_B +=
+      NVKMD_NVGPU_NATIVE_CHUNK_B + NATIVE_CHUNK_ALIGN_B;
    const uintptr_t cpu = align64((uintptr_t)chunk->allocation,
                                  NATIVE_CHUNK_ALIGN_B);
    /* Mode 2 (CPU uncached), as for the GPU-only segments. */
@@ -119,6 +122,8 @@ native_chunk_take(struct nvkmd_nvgpu_native_device_owner *owner)
                    chunk->backing.result);
          owner->stats.chunk_failures++;
          free(chunk->allocation);
+         owner->stats.chunks_heap_returned_B +=
+            NVKMD_NVGPU_NATIVE_CHUNK_B + NATIVE_CHUNK_ALIGN_B;
          free(chunk);
       }
       return NULL;
@@ -142,6 +147,8 @@ native_chunk_release(struct nvkmd_nvgpu_native_device_owner *owner,
       return false;
    }
    free(chunk->allocation);
+   owner->stats.chunks_heap_returned_B +=
+      NVKMD_NVGPU_NATIVE_CHUNK_B + NATIVE_CHUNK_ALIGN_B;
    free(chunk);
    owner->stats.chunks_released++;
    return true;
@@ -522,4 +529,33 @@ nvkmd_nvgpu_native_owner_release_chunks(
    /* Try every stranded chunk once more, those of the pool included. The
     * result is whether any chunk remains. */
    return native_chunks_release_stranded(owner);
+}
+
+void
+nvkmd_nvgpu_native_chunk_snapshot(
+   const struct nvkmd_nvgpu_native_device_owner *owner,
+   struct ouncevk_recovery_snapshot_v1 *out)
+{
+   out->chunks_registered = owner->stats.chunks_registered;
+   out->chunks_released = owner->stats.chunks_released;
+   out->chunk_failures = owner->stats.chunk_failures;
+   out->chunks_registered_B = out->chunks_registered * NVKMD_NVGPU_NATIVE_CHUNK_B;
+   out->chunks_released_B = out->chunks_released * NVKMD_NVGPU_NATIVE_CHUNK_B;
+   out->chunk_failures_B = out->chunk_failures * NVKMD_NVGPU_NATIVE_CHUNK_B;
+   out->chunks_cached = owner->free_chunk_count;
+   for (const struct nvkmd_nvgpu_native_chunk *c = owner->stranded_chunks;
+        c; c = c->next)
+      out->chunks_retained++;
+   if (owner->chunked_ready) {
+      list_for_each_entry(struct nvkmd_nvgpu_native_chunked_mem, mem,
+                          &owner->chunked_mems, link)
+         out->chunks_live += mem->chunk_count;
+   }
+   out->chunks_live_B = out->chunks_live * NVKMD_NVGPU_NATIVE_CHUNK_B;
+   out->chunks_cached_B = out->chunks_cached * NVKMD_NVGPU_NATIVE_CHUNK_B;
+   out->chunks_retained_B = out->chunks_retained * NVKMD_NVGPU_NATIVE_CHUNK_B;
+   out->chunks_backing_B = out->chunks_live_B + out->chunks_cached_B +
+                           out->chunks_retained_B;
+   out->chunks_heap_allocated_B = owner->stats.chunks_heap_allocated_B;
+   out->chunks_heap_returned_B = owner->stats.chunks_heap_returned_B;
 }

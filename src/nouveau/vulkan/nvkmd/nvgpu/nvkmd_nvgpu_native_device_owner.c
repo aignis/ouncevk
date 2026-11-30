@@ -393,6 +393,8 @@ native_owner_release_segment(struct nvkmd_nvgpu_native_device_owner *owner,
    util_vma_heap_free(&owner->va_heap, segment->lease.start,
                       segment->length_B);
    free(segment->cpu_allocation);
+   owner->stats.segments_returned_B += segment->length_B;
+   owner->stats.segments_heap_returned_B += segment->allocation_B;
    nvkmd_nvgpu_native_arena_finish(&segment->arena);
    memset(segment, 0, sizeof(*segment));
    owner->stats.segments_released++;
@@ -683,6 +685,7 @@ nvkmd_nvgpu_native_owner_grow(
    segment->failed = true;
    segment->dedicated = dedicated;
    segment->cpu_allocation = allocation;
+   segment->allocation_B = length_B + cpu_align_B;
    segment->length_B = length_B;
    segment->va_align_B = va_align_B;
    segment->lease = owner->lease;

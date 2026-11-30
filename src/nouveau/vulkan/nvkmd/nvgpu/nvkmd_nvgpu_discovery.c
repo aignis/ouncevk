@@ -4,6 +4,8 @@
  */
 #include "nvkmd_nvgpu_discovery.h"
 #include <ouncevk/switch2_menu_role.h>
+#include <ouncevk/recovery.h>
+#include "nvkmd_nvgpu_native_chunked.h"
 
 #include "vk_log.h"
 
@@ -146,14 +148,10 @@ nvkmd_nvgpu_native_engine_catalog(uint32_t (*records)[4],
    return (int)count;
 }
 
-bool
-nvkmd_nvgpu_native_budget_snapshot(
-   struct nvkmd_nvgpu_native_budget_snapshot *out)
+static void
+native_budget_snapshot_locked(struct nvkmd_nvgpu_native_device_owner *d,
+                              struct nvkmd_nvgpu_native_budget_snapshot *out)
 {
-   struct nvkmd_nvgpu_native_device_owner *d = &native_device;
-   if (!out || !native_device_usable() ||
-       !nvkmd_nvgpu_native_owner_lock(d))
-      return false;
    *out = (struct nvkmd_nvgpu_native_budget_snapshot) {
       .length_B = d->arena.length,
       .cursor_B = d->arena.cursor,
@@ -236,6 +234,60 @@ nvkmd_nvgpu_native_budget_snapshot(
          break;
       }
    }
+}
+bool
+nvkmd_nvgpu_native_budget_snapshot(
+   struct nvkmd_nvgpu_native_budget_snapshot *out)
+{
+   struct nvkmd_nvgpu_native_device_owner *d = &native_device;
+   if (!out || !native_device_usable() ||
+       !nvkmd_nvgpu_native_owner_lock(d))
+      return false;
+   native_budget_snapshot_locked(d, out);
+   nvkmd_nvgpu_native_owner_unlock(d);
+   return true;
+}
+
+_Static_assert(sizeof(struct ouncevk_recovery_snapshot_v1) ==
+               OUNCEVK_RECOVERY_V1_SIZE, "recovery ABI v1");
+
+bool
+ouncevk_native_recovery_snapshot(uint32_t version, uint32_t size, void *out)
+{
+   struct nvkmd_nvgpu_native_device_owner *d = &native_device;
+   if (!out || version != OUNCEVK_RECOVERY_VERSION ||
+       size < sizeof(struct ouncevk_recovery_snapshot_v1) ||
+       !native_device_usable() || !nvkmd_nvgpu_native_owner_lock(d))
+      return false;
+   struct ouncevk_recovery_snapshot_v1 s = {
+      .version = OUNCEVK_RECOVERY_VERSION, .size = sizeof(s),
+   };
+   struct nvkmd_nvgpu_native_budget_snapshot budget;
+   native_budget_snapshot_locked(d, &budget);
+   nvkmd_nvgpu_native_heap_query(&s.heap_total_B, &s.heap_free_B);
+   s.segments_live_B = budget.live_B + budget.cached_live_B;
+   s.segments_backing_B = d->arena.length;
+   for (uint32_t i = 0; i < d->segment_count; i++) {
+      const struct nvkmd_nvgpu_native_segment *seg = &d->segments[i];
+      if (!seg->cpu_allocation)
+         continue;
+      s.segments_backing_B += seg->length_B;
+      if (seg->kind == NVKMD_NVGPU_SEGMENT_READBACK && seg->ready)
+         s.segments_live_B += nvkmd_nvgpu_native_arena_live_bytes(&seg->arena);
+      if (seg->failed || seg->release_pending || seg->arena.retiring)
+         s.segments_retained_B += seg->length_B;
+      else if (seg->ready && !seg->arena.live_records &&
+               seg->backing.maps == 1u + (seg->alias_map.mapped ? 1u : 0u))
+         s.segments_cached_B += seg->length_B;
+   }
+   s.segments_returned_B = d->stats.segments_returned_B;
+   s.segments_heap_returned_B = d->stats.segments_heap_returned_B;
+   nvkmd_nvgpu_native_chunk_snapshot(d, &s);
+   s.live_B = s.segments_live_B + s.chunks_live_B;
+   s.backing_B = s.segments_backing_B + s.chunks_backing_B;
+   s.cached_B = s.segments_cached_B + s.chunks_cached_B;
+   s.retained_B = s.segments_retained_B + s.chunks_retained_B;
+   memcpy(out, &s, sizeof(s));
    nvkmd_nvgpu_native_owner_unlock(d);
    return true;
 }

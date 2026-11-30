@@ -14,6 +14,11 @@
 #include "nvkmd/nvkmd.h"
 #include "nvkmd_nvgpu_native_device_owner.h"
 
+struct ouncevk_recovery_snapshot_v1;
+/* Caller holds the owner lock. */
+void nvkmd_nvgpu_native_chunk_snapshot(
+   const struct nvkmd_nvgpu_native_device_owner *owner,
+   struct ouncevk_recovery_snapshot_v1 *out);
 struct nvkmd_nvgpu_native_va_hold;
 
 #define NVKMD_NVGPU_NATIVE_CHUNK_B (UINT64_C(4) * 1024 * 1024)

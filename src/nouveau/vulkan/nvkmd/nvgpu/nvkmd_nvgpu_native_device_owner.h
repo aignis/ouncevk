@@ -68,6 +68,8 @@ struct nvkmd_nvgpu_native_submit_stats {
    /* Chunked memory: chunks registered and released, failures, chunked memory. */
    uint32_t chunks_registered, chunks_released, chunk_failures;
    uint32_t chunked_mems;
+   uint64_t chunks_heap_allocated_B, chunks_heap_returned_B;
+   uint64_t segments_returned_B, segments_heap_returned_B;
    /* Imported host pointers (nvkmd_nvgpu_native_host_mem.c), and failed
     * imports or releases. */
    uint32_t host_imports, host_import_failures;
@@ -130,7 +132,7 @@ struct nvkmd_nvgpu_native_segment {
    uint64_t release_flush;
    /* The CPU memory, from malloc. */
    void *cpu_allocation;
-   uint64_t length_B, va_align_B;
+   uint64_t length_B, va_align_B, allocation_B;
    struct nvkmd_nvgpu_native_backing backing;
    struct nvkmd_nvgpu_native_map_owner map, alias_map;
    struct nvkmd_nvgpu_native_va_lease lease, alias_lease;
