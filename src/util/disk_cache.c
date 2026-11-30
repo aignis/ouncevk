@@ -363,7 +363,9 @@ disk_cache_destroy(struct disk_cache *cache)
       if (cache->type == DISK_CACHE_DATABASE)
          mesa_cache_db_multipart_close(&cache->cache_db);
 
+#if !DETECT_OS_HORIZON
       disk_cache_destroy_mmap(cache);
+#endif
    }
 
    ralloc_free(cache);
