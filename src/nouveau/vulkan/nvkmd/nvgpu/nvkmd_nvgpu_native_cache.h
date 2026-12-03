@@ -28,4 +28,26 @@ nvkmd_nvgpu_native_dcache_clean_invalidate(uint64_t cpu, uint64_t size)
 #endif
 }
 
+/* T2579: CPU -> GPU retains cache lines; GPU -> CPU keeps civac.
+ * Unlike an unconditional upstream range walker, size == 0 returns before
+ * reading CTR, visiting lines, or issuing the barrier (the existing contract). */
+/* Cleans [cpu, cpu + size) to the point of coherency. The
+ * range must be mapped. */
+static inline void
+nvkmd_nvgpu_native_dcache_clean(uint64_t cpu, uint64_t size)
+{
+   if (!size || cpu > UINT64_MAX - size)
+      return;
+#if defined(__aarch64__)
+   uint64_t ctr;
+   __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+   const uint64_t line = UINT64_C(4) << ((ctr >> 16) & 0xf);
+   for (uint64_t at = cpu & ~(line - 1); at < cpu + size; at += line)
+      __asm__ volatile("dc cvac, %0" : : "r"(at) : "memory");
+   __asm__ volatile("dsb sy" : : : "memory");
+#else
+   (void)cpu;
+#endif
+}
+
 #endif

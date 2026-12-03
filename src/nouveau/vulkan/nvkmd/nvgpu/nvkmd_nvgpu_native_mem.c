@@ -63,16 +63,18 @@ native_mem_unmap(struct nvkmd_mem *base,
 static void
 native_mem_sync(struct nvkmd_mem *base,
                 uint64_t offset_B,
-                uint64_t range_B)
+                uint64_t range_B, bool to_gpu)
 {
    const struct nvkmd_nvgpu_native_mem *mem =
       container_of(base, struct nvkmd_nvgpu_native_mem, base);
-   /* CPU-cached readback memory (mode 1). Flush and invalidate both run
-    * dc civac over the lines that cover the range, then dsb sy. See
-    * nvkmd_nvgpu_native_cache.h. */
+   /* Mode 1: clean before GPU access; clean/invalidate before CPU access. */
    if (mem->arena && mem->arena->cpu_cached && offset_B < mem->slice.length) {
       const uint64_t range = MIN2(range_B, mem->slice.length - offset_B);
-      nvkmd_nvgpu_native_dcache_clean_invalidate(mem->slice.cpu + offset_B,
+      if (to_gpu)
+         nvkmd_nvgpu_native_dcache_clean(mem->slice.cpu + offset_B,
+                                                 range);
+      else
+         nvkmd_nvgpu_native_dcache_clean_invalidate(mem->slice.cpu + offset_B,
                                                  range);
       return;
    }
@@ -81,6 +83,18 @@ native_mem_sync(struct nvkmd_mem *base,
 #if defined(__aarch64__)
    __asm__ volatile("dsb sy" ::: "memory");
 #endif
+}
+
+static void
+native_mem_sync_to_gpu(struct nvkmd_mem *base, uint64_t offset_B, uint64_t range_B)
+{
+   native_mem_sync(base, offset_B, range_B, true);
+}
+
+static void
+native_mem_sync_from_gpu(struct nvkmd_mem *base, uint64_t offset_B, uint64_t range_B)
+{
+   native_mem_sync(base, offset_B, range_B, false);
 }
 
 static VkResult
@@ -168,8 +182,8 @@ static const struct nvkmd_mem_ops native_mem_ops = {
    .free = native_mem_free,
    .map = native_mem_map,
    .unmap = native_mem_unmap,
-   .sync_to_gpu = native_mem_sync,
-   .sync_from_gpu = native_mem_sync,
+   .sync_to_gpu = native_mem_sync_to_gpu,
+   .sync_from_gpu = native_mem_sync_from_gpu,
    .export_dma_buf = native_mem_export_dma_buf,
    .log_handle = native_mem_log_handle,
    .can_bind_image_direct = native_mem_can_bind_image_direct,

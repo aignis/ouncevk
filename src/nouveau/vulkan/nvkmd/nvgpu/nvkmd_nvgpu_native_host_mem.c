@@ -193,17 +193,33 @@ native_host_mem_unmap(struct nvkmd_mem *base,
    (void)map;
 }
 
-/* Flush and invalidate both run dc civac, as for readback memory. */
+/* Imported cached memory uses direction-specific maintenance. */
 static void
 native_host_mem_sync(struct nvkmd_mem *base, uint64_t offset_B,
-                     uint64_t range_B)
+                     uint64_t range_B, bool to_gpu)
 {
    const struct nvkmd_nvgpu_native_host_mem *mem =
       container_of(base, struct nvkmd_nvgpu_native_host_mem, base);
    if (offset_B >= base->size_B)
       return;
-   nvkmd_nvgpu_native_dcache_clean_invalidate(
+   if (to_gpu)
+      nvkmd_nvgpu_native_dcache_clean(
       mem->cpu_base + offset_B, MIN2(range_B, base->size_B - offset_B));
+   else
+      nvkmd_nvgpu_native_dcache_clean_invalidate(
+      mem->cpu_base + offset_B, MIN2(range_B, base->size_B - offset_B));
+}
+
+static void
+native_host_mem_sync_to_gpu(struct nvkmd_mem *base, uint64_t offset_B, uint64_t range_B)
+{
+   native_host_mem_sync(base, offset_B, range_B, true);
+}
+
+static void
+native_host_mem_sync_from_gpu(struct nvkmd_mem *base, uint64_t offset_B, uint64_t range_B)
+{
+   native_host_mem_sync(base, offset_B, range_B, false);
 }
 
 static uint32_t
@@ -217,8 +233,8 @@ static const struct nvkmd_mem_ops native_host_mem_ops = {
    .free = native_host_mem_free,
    .map = native_host_mem_map,
    .unmap = native_host_mem_unmap,
-   .sync_to_gpu = native_host_mem_sync,
-   .sync_from_gpu = native_host_mem_sync,
+   .sync_to_gpu = native_host_mem_sync_to_gpu,
+   .sync_from_gpu = native_host_mem_sync_from_gpu,
    .log_handle = native_host_mem_log_handle,
 };
 
